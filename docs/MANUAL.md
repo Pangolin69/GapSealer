@@ -197,7 +197,7 @@ The reference is rotated to the order LSC, IRb, SSC, IRa by BLASTN self alignmen
 Copies of plastid DNA in the nuclear and mitochondrial genomes also align to the bait, but they are assembled at a fraction of plastid depth. A segment *s* with SPAdes k-mer depth *d*(*s*) is therefore kept only if
 
 ```math
-d(s) \;\ge\; f\,\tilde{d}, \qquad \tilde{d} = \operatorname{median}_{\ell}\bigl\{\, d(s') : |s'| \ge 1\ \mathrm{kb} \,\bigr\}, \qquad f = 0.25 \qquad (1)
+d(s) \;\ge\; f\,\tilde{d}, \qquad \tilde{d} = \mathrm{median}_{\ell}\bigl\{\, d(s') : |s'| \ge 1\ \mathrm{kb} \,\bigr\}, \qquad f = 0.25 \qquad (1)
 ```
 
 where the median is weighted by segment length. Seed contigs that the kept segments cover over less than half their length are added to the contig set.
@@ -214,19 +214,19 @@ and the extension of that end stops at the first position that fails either cond
 
 ### 6.3 Plastid Test and Redundant Contigs (Stage d)
 
-SPAdes can join nuclear or mitochondrial DNA to a plastid contig through a short insert of plastid origin, and plastid copies from other genomes can survive the filter of Eq. 1. Before any join, all reads are mapped to the contigs of 500 bp or more, and each contig is aligned to the reference plastomes (minimap2 `asm20`, alignments of 150 bp or more). With *P̃* the median read depth over the aligned bases of contigs of 2 kb or more, a stretch *U* of consecutive unaligned bases is cut out as foreign if
+SPAdes can join nuclear or mitochondrial DNA to a plastid contig through a short insert of plastid origin, and plastid copies from other genomes can survive the filter of Eq. 1. Before any join, all reads are mapped to the contigs of 500 bp or more, and each contig is aligned to the reference plastomes (minimap2 `asm20`, alignments of 150 bp or more). With $\tilde{P}$ the median read depth over the aligned bases of contigs of 2 kb or more, a stretch *U* of consecutive unaligned bases is cut out as foreign if
 
 ```math
 |U| \;\ge\; 800\ \mathrm{bp} \quad\text{and}\quad \bar{d}(U) \;<\; 0.4\,\tilde{P} \qquad (3)
 ```
 
-where *d̄*(*U*) is its mean read depth. Pieces left between cuts are discarded when shorter than 500 bp, or shorter than 2 kb and also below 0.4 *P̃*. Plastid tandem repeats, such as the *accD* repeat domain of the Goetzeoideae (Solanaceae), align to no reference but are deep, whereas nuclear repeats are deep only when all reads are mapped. A contig of which less than half aligns to a reference is therefore kept as a plastid repeat only if it is deep in read depth and also in SPAdes k-mer depth κ, which derives from the plastid recruited reads alone,
+where $\bar{d}(U)$ is its mean read depth. Pieces left between cuts are discarded when shorter than 500 bp, or shorter than 2 kb and also below 0.4 $\tilde{P}$. Plastid tandem repeats, such as the *accD* repeat domain of the Goetzeoideae (Solanaceae), align to no reference but are deep, whereas nuclear repeats are deep only when all reads are mapped. A contig of which less than half aligns to a reference is therefore kept as a plastid repeat only if it is deep in read depth and also in SPAdes k-mer depth κ, which derives from the plastid recruited reads alone,
 
 ```math
 \bar{d}(c) \;\ge\; 1.5\,\tilde{P} \quad\text{and}\quad \kappa(c) \;\ge\; 1.5\,\tilde{\kappa} \qquad (4)
 ```
 
-where *κ̃* is the length weighted median k-mer depth of the contigs of 2 kb or more that are at least half aligned. Any other mostly unaligned contig is kept only if reads link both of its ends to other contigs ([Section 6.4](#64-joins-supported-by-reads-stage-e)). Everything set aside is written to `foreign.fa`.
+where $\tilde{\kappa}$ is the length weighted median k-mer depth of the contigs of 2 kb or more that are at least half aligned. Any other mostly unaligned contig is kept only if reads link both of its ends to other contigs ([Section 6.4](#64-joins-supported-by-reads-stage-e)). Everything set aside is written to `foreign.fa`.
 
 A contig is then removed as redundant when longer contigs together cover it, so that partial copies are not placed twice. With minimap2 self alignment (`asm10`, blocks of 100 bp or more at 97% identity or more), contig *c* is dropped if
 
@@ -241,7 +241,7 @@ where aln(*c*, *c*′) is the part of *c* covered by alignments to *c*′.
 Each contig has two ends. An end *X* is written as the sequence that leaves its contig, read outward, and an end *Y* as the sequence that enters its contig. Two ends are linked when reads show that they are adjacent, in one of three ways. An **exact overlap** is the longest suffix of *X* that equals a prefix of *Y*,
 
 ```math
-\operatorname{ov}(X, Y) \;=\; \max\bigl\{\, k \ge k_{\min} : X_{|X|-k+1\,..\,|X|} = Y_{1..k} \,\bigr\}, \qquad k_{\min} = 20 \qquad (6)
+\mathrm{ov}(X, Y) \;=\; \max\bigl\{\, k \ge k_{\min} : X_{|X|-k+1\,..\,|X|} = Y_{1..k} \,\bigr\}, \qquad k_{\min} = 20 \qquad (6)
 ```
 
 searched within the first 800 bp of *Y* (3 kb when neighboring pieces are joined later). Because contig ends have already been extended, most true junctions appear as overlaps of 100 bp or more.
@@ -274,13 +274,13 @@ IR boundaries move between relatives by kilobases, so the reference provides onl
 n(p) \;\ge\; \max\bigl(4,\; 0.12\,\tilde{P}\bigr), \quad m(p) \;<\; 0.8\,n(p), \quad \bar{d}_{\mathrm{IR}}(p) \;\ge\; 1.5\,\tilde{P}, \quad \tau(p) \;\ge\; 0.5 \qquad (10)
 ```
 
-where *n*(*p*) is the number of reads whose alignment starts at *p* after 20 or more soft clipped bases, *m*(*p*) is the largest pile of clips in the opposite direction within 300 bp (a local artifact or a duplicate stack produces both), *d̄*<sub>IR</sub>(*p*) is the mean depth over the 3 kb on the IR side, and τ(*p*) is the fraction of clipped tails (adapter removed, 30 bp or longer, at least two) that share a 25-mer with the assembly or a reference. The last condition ensures that the reads run on into plastid sequence rather than into adapter or foreign DNA. An IR end is found in the same way from clipped read ends. The edge is the candidate with the largest pile, discounted by its distance from *c*,
+where *n*(*p*) is the number of reads whose alignment starts at *p* after 20 or more soft clipped bases, *m*(*p*) is the largest pile of clips in the opposite direction within 300 bp (a local artifact or a duplicate stack produces both), $\bar{d}_{\mathrm{IR}}(p)$ is the mean depth over the 3 kb on the IR side, and τ(*p*) is the fraction of clipped tails (adapter removed, 30 bp or longer, at least two) that share a 25-mer with the assembly or a reference. The last condition ensures that the reads run on into plastid sequence rather than into adapter or foreign DNA. An IR end is found in the same way from clipped read ends. The edge is the candidate with the largest pile, discounted by its distance from *c*,
 
 ```math
-\hat{p} \;=\; \operatorname*{arg\,max}_{p}\; n(p)\, e^{-|p - c| / 8\ \mathrm{kb}} \qquad (11)
+\hat{p} \;=\; \arg\max_{p}\; n(p)\, e^{-|p - c| / 8\ \mathrm{kb}} \qquad (11)
 ```
 
-Depth near *c* restricts the candidates further. When the outer side is already at 1.6 *P̃* or more over 2 kb, the IR continues beyond *c*, and candidates more than 1.5 kb from *c* are accepted only on that side; when the inner side is below 1.5 *P̃*, the IR stops short of *c*, and distant candidates are accepted only inside. Without any candidate, GapSealer takes the nearest depth step within 1.5 kb of *c* (a 400 bp mean of 1.6 *P̃* or more on the IR side, 1.35 *P̃* or less on the other side, and a ratio of at least 1.4). If the outer side is already at double depth, the IR runs on to the chain end, as in an IR expansion, and otherwise the reference position is kept. The scaffold log records which rule placed each edge.
+Depth near *c* restricts the candidates further. When the outer side is already at 1.6 $\tilde{P}$ or more over 2 kb, the IR continues beyond *c*, and candidates more than 1.5 kb from *c* are accepted only on that side; when the inner side is below 1.5 $\tilde{P}$, the IR stops short of *c*, and distant candidates are accepted only inside. Without any candidate, GapSealer takes the nearest depth step within 1.5 kb of *c* (a 400 bp mean of 1.6 $\tilde{P}$ or more on the IR side, 1.35 $\tilde{P}$ or less on the other side, and a ratio of at least 1.4). If the outer side is already at double depth, the IR runs on to the chain end, as in an IR expansion, and otherwise the reference position is kept. The scaffold log records which rule placed each edge.
 
 ### 6.6 Chains and the Circle (Stage g)
 
@@ -296,7 +296,7 @@ so that a rearranged block that reads hold together stays together. Ends at repe
 |c| \;\ge\; 5\ \mathrm{kb} \quad\text{and}\quad \frac{A\bigl(c \cap \mathrm{IRb}_{\mathrm{ref}}\bigr)}{A(c)} \;\ge\; 0.7 \qquad (13)
 ```
 
-where *A* is aligned length; a piece cut at edges found in the reads is preferred, because a reference with an expanded IR also covers single copy genes of the sample. Its depth is then checked by mapping all reads to the IR chain together with the single copy chains. With *d̄*(*x*) the mean depth in a 500 bp window centered on *x* and *d̃*<sub>sc</sub> the median depth of the single copy chains, each end of the IR chain is trimmed back in steps of 50 bp, over at most a third of the chain and only where at least 1 kb would be removed, while
+where *A* is aligned length; a piece cut at edges found in the reads is preferred, because a reference with an expanded IR also covers single copy genes of the sample. Its depth is then checked by mapping all reads to the IR chain together with the single copy chains. With $\bar{d}(x)$ the mean depth in a 500 bp window centered on *x* and $\tilde{d}_{\mathrm{sc}}$ the median depth of the single copy chains, each end of the IR chain is trimmed back in steps of 50 bp, over at most a third of the chain and only where at least 1 kb would be removed, while
 
 ```math
 \bar{d}(x) \;<\; 1.25\,\tilde{d}_{\mathrm{sc}} \qquad (14)
@@ -316,7 +316,7 @@ With a close reference, a read link that jumps far along the reference is a repe
 \delta(a, b) = (b - a) \bmod |\mathrm{ref}|, \qquad \mathcal{C}(x) = \bigl\{\, y \in P(x) : \delta(a_x, a_y) \le \min_{z} \delta(a_x, a_z) + 3\ \mathrm{kb} \,\bigr\} \qquad (16)
 ```
 
-where *a* and *b* are the reference anchors of the current and the candidate chain and the minimum runs over the chains not yet used. With a close reference only the linked chains in 𝒞(*x*) may follow; with a distant reference every linked chain may. Only where no read links on does the reference choose the next chain, and that junction becomes a gap. The LSC is always walked in the reference direction, because its first chain may itself be inverted, as is the *trnQ* to *rpoB* block of the Goetzeoideae. The four junctions around the IR copies are tested like any other, and the circle is closed by the same test between its last and its first bases. When no single IR chain exists, GapSealer walks all chains along the reference in the single IR frame, locates the collapsed IR as the run of 50 bp bins with *d̄* ≥ 1.5 *d̃*<sub>sc</sub> (at least 5 kb long, merged across dips of up to 1.5 kb), refines its edges to the strongest depth step within 1 kb, and appends its reverse complement as IRa.
+where *a* and *b* are the reference anchors of the current and the candidate chain and the minimum runs over the chains not yet used. With a close reference only the linked chains in 𝒞(*x*) may follow; with a distant reference every linked chain may. Only where no read links on does the reference choose the next chain, and that junction becomes a gap. The LSC is always walked in the reference direction, because its first chain may itself be inverted, as is the *trnQ* to *rpoB* block of the Goetzeoideae. The four junctions around the IR copies are tested like any other, and the circle is closed by the same test between its last and its first bases. When no single IR chain exists, GapSealer walks all chains along the reference in the single IR frame, locates the collapsed IR as the run of 50 bp bins with $\bar{d}$ ≥ 1.5 $\tilde{d}_{\mathrm{sc}}$ (at least 5 kb long, merged across dips of up to 1.5 kb), refines its edges to the strongest depth step within 1 kb, and appends its reverse complement as IRa.
 
 ### 6.7 Standardization and Polishing (Stage h)
 
@@ -332,11 +332,11 @@ For a position *i* in IRb, the counts at *i* are pooled with the complemented co
 D_i \ge 3 \quad\text{and}\quad \frac{\hat{c}_i(b')}{D_i} \ge \tfrac{2}{3}, \qquad \hat{c}_i(b) = c_i(b) + c_{\mu(i)}(\bar{b}) \qquad (18)
 ```
 
-where *b̄* is the complement of *b*, and the partner position receives the complement, so that the two IR copies remain identical. Polishing is repeated for up to three rounds, until a round changes nothing, and the result is standardized once more. Because a deaminated base is supported by few reads among many, the majority rule of Eq. 18 also removes the C to T and G to A changes that accumulate at fragment ends in herbarium DNA.
+where $\bar{b}$ is the complement of *b*, and the partner position receives the complement, so that the two IR copies remain identical. Polishing is repeated for up to three rounds, until a round changes nothing, and the result is standardized once more. Because a deaminated base is supported by few reads among many, the majority rule of Eq. 18 also removes the C to T and G to A changes that accumulate at fragment ends in herbarium DNA.
 
 ### 6.8 Duplicates, Depth and Quality (Stage i)
 
-Reads are mapped once more to the final plastome, PCR duplicates are marked with SAMtools (10) (`collate`, `fixmate -m`, `sort` and `markdup` for pairs, `markdup -s` for unpaired reads), and every depth value, table and coverage plot excludes them. With *d*(*x*) the deduplicated depth at position *x* and *d̃* its median over called bases, two kinds of region are flagged,
+Reads are mapped once more to the final plastome, PCR duplicates are marked with SAMtools (10) (`collate`, `fixmate -m`, `sort` and `markdup` for pairs, `markdup -s` for unpaired reads), and every depth value, table and coverage plot excludes them. With *d*(*x*) the deduplicated depth at position *x* and $\tilde{d}$ its median over called bases, two kinds of region are flagged,
 
 ```math
 \mathcal{L} = \bigl\{\, \text{runs} \ge 5\ \mathrm{bp} : d(x) \le 2 \,\bigr\}, \qquad \mathcal{H} = \bigl\{\, \text{runs} \ge 50\ \mathrm{bp} : d(x) > 5\,\tilde{d} \,\bigr\} \qquad (19)
