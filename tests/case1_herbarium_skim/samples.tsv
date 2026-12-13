@@ -1,0 +1,2 @@
+sample	r1	r2	se	seeds	reference	prior
+Herbarium_skim	reads/Herbarium_skim_R1.fq.gz	reads/Herbarium_skim_R2.fq.gz			refs/Nicotiana_tabacum_Z00044.fasta	refs/Herbarium_skim_prior.fasta

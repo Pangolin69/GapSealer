@@ -1,0 +1,39 @@
+{
+ "case": "case2",
+ "sample": "Rearranged_skim",
+ "length": 158331,
+ "regions": {
+  "LSC": [
+   1,
+   86657
+  ],
+  "IRb": [
+   86658,
+   114472
+  ],
+  "SSC": [
+   114473,
+   130516
+  ],
+  "IRa": [
+   130517,
+   158331
+  ]
+ },
+ "IR_length": 27815,
+ "reference": "Nicotiana tabacum Z00044 (4.5% divergent, no inversion, IR 2.5 kb shorter)",
+ "read_pairs": 29817,
+ "read_pairs_by_source": {
+  "pt": 24122,
+  "nuc": 5695,
+  "mt": 0
+ },
+ "lsc_inversion_in_tobacco_coordinates": [
+  30001,
+  52000
+ ],
+ "ir_expansion_into_ssc_bp": 2500,
+ "fragment_median_bp": 280,
+ "plastid_depth": 40,
+ "duplicate_rate": 0.08
+}

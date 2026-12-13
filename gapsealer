@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# GapSealer command-line entry point.
+#
+#   gapsealer init [DIR]              copy a config.yaml and a sample sheet template into DIR (default .)
+#   gapsealer check                   list the tools GapSealer needs and their versions
+#   gapsealer run [options] [-- snakemake options]
+#        -c, --config FILE            configuration (default ./config.yaml)
+#        -j, --cores N                cores to use (default: all of this machine, or of the Slurm job)
+#        -m, --mem MB                 memory to share between steps (default: 90% of what is available)
+#        -n, --dry-run                show what would run
+#   gapsealer status [-w]             progress of the run in this folder (-w keeps watching)
+#   gapsealer test [case1|case2|all]  run the simulated test cases (tests/) and compare with expected results
+#   gapsealer version
+#
+# Everything a run writes goes to output_dir/run_name of the config (default GapSealer_Results/<sheet>).
+set -euo pipefail
+GS=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+VERSION=$(cat "$GS/VERSION" 2>/dev/null || echo "?")
+PY=${GAPSEALER_PYTHON:-python3}
+
+banner() {
+    local f="$GS/workflow/resources/banner.txt"
+    if [ -t 1 ] && [ "${GAPSEALER_COLOR:-1}" != 0 ]; then
+        local BG=$'\e[48;2;53;40;121m' FG=$'\e[38;2;134;122;222m' END=$'\e[0m'
+        while IFS= read -r l; do printf '%s%s %-60s %s\n' "$BG" "$FG" "$l" "$END"; done < "$f"
+        printf '%s%s %-60s %s\n' "$BG" "$FG" "  v$VERSION" "$END"
+    else
+        cat "$f"; echo "  v$VERSION"
+    fi
+}
+
+tool_bin() { [ -f "$1" ] && awk '/^tool_bin:/ {gsub(/"/, "", $2); print $2}' "$1" || true; }
+
+cmd_check() {
+    local cfg=${1:-config.yaml} tb
+    tb=$(tool_bin "$cfg")
+    [ -n "$tb" ] && export PATH="$tb:$PATH"
+    local ok=1
+    printf '%-12s %s\n' tool version
+    for t in python3 snakemake fastp minimap2 spades.py samtools seqkit bwa blastn tblastn mash; do
+        if command -v "$t" >/dev/null 2>&1; then
+            case $t in
+                python3) v=$("$t" -c 'import sys, pysam, numpy; print(sys.version.split()[0], "pysam", pysam.__version__)' 2>&1 | tail -1) ;;
+                bwa) v=$( (bwa 2>&1 || true) | awk '/^Version/ {print $2}') ;;
+                seqkit) v=$(seqkit version 2>&1 | head -1) ;;
+                blastn|tblastn) v=$("$t" -version 2>&1 | head -1) ;;
+                samtools) v=$(samtools --version | head -1) ;;
+                *) v=$( ("$t" --version 2>&1 || true) | head -1) ;;
+            esac
+            printf '%-12s %s\n' "$t" "$v"
+        else
+            printf '%-12s %s\n' "$t" "MISSING"; ok=0
+        fi
+    done
+    [ $ok = 1 ] && echo "all tools found" || { echo "install the missing tools (envs/gapsealer.yml) and try again"; return 1; }
+}
+
+cmd_init() {
+    local d=${1:-.}
+    mkdir -p "$d"
+    [ -e "$d/config.yaml" ] && { echo "$d/config.yaml exists, not overwritten"; } || cp "$GS/config/config.yaml" "$d/config.yaml"
+    [ -e "$d/samples.tsv" ] && { echo "$d/samples.tsv exists, not overwritten"; } || cp "$GS/config/samples_template.tsv" "$d/samples.tsv"
+    echo "edit $d/samples.tsv (and $d/config.yaml if needed), then run:  cd $d && gapsealer run"
+}
+
+cmd_run() {
+    local cfg=config.yaml cores="" mem="" extra=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -c|--config) cfg=$2; shift 2 ;;
+            -j|--cores)  cores=$2; shift 2 ;;
+            -m|--mem)    mem=$2; shift 2 ;;
+            -n|--dry-run) extra+=(-n); shift ;;
+            --) shift; extra+=("$@"); break ;;
+            *) extra+=("$1"); shift ;;
+        esac
+    done
+    [ -f "$cfg" ] || { echo "config not found: $cfg (make one with: gapsealer init)"; exit 1; }
+    local tb; tb=$(tool_bin "$cfg"); [ -n "$tb" ] && export PATH="$tb:$PATH"
+    cores=${cores:-${SLURM_CPUS_PER_TASK:-$(nproc)}}
+    if [ -z "$mem" ]; then
+        if [ -n "${SLURM_MEM_PER_NODE:-}" ]; then mem=$(( SLURM_MEM_PER_NODE * 9 / 10 ))
+        else mem=$(awk '/MemAvailable/ {printf "%d", $2 / 1024 * 0.9}' /proc/meminfo); fi
+    fi
+    mkdir -p logs
+    banner
+    set -o pipefail
+    snakemake --snakefile "$GS/workflow/Snakefile" --configfile "$cfg" --config root="$PWD" \
+        --cores "$cores" --resources mem_mb="$mem" \
+        --keep-going --rerun-incomplete --printshellcmds --show-failed-logs "${extra[@]}" 2>&1 \
+        | tee "logs/gapsealer_$(date +%Y%m%d_%H%M%S).log" | "$PY" -I "$GS/workflow/scripts/gs_progress.py" filter
+}
+
+cmd_status() { exec "$PY" -I "$GS/workflow/scripts/gs_progress.py" status "$@"; }
+
+cmd_test() { exec bash "$GS/tests/run_tests.sh" "$@"; }
+
+case "${1:-}" in
+    init)    shift; cmd_init "$@" ;;
+    check)   shift; cmd_check "$@" ;;
+    run)     shift; cmd_run "$@" ;;
+    status)  shift; cmd_status "$@" ;;
+    test)    shift; cmd_test "$@" ;;
+    version|-v|--version) echo "GapSealer $VERSION" ;;
+    ""|-h|--help|help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) echo "unknown command: $1 (try: gapsealer help)"; exit 1 ;;
+esac

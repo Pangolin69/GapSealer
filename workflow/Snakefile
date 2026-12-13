@@ -1,0 +1,517 @@
+# GapSealer: read-supported gap closing and repair of plastomes from degraded herbarium DNA and
+# shallow genome skims.
+#
+# Inputs come either from a sample sheet (input_mode: sheet) or from a finished KASVIO run
+# (input_mode: kasvio). Everything is written to <output_dir>/<run_name>/.
+#
+#   <run>/samples/<sample>/00_reads      fastp-cleaned reads (sheet mode with trimming on)
+#   <run>/samples/<sample>/00_reference  reference ranking (when reference_choice is on)
+#   <run>/samples/<sample>/01_prep       reference (standardised), seeds, bait
+#   <run>/samples/<sample>/02_assembly   recruitment, SPAdes x2, contig-end extension
+#   <run>/samples/<sample>/03_scaffold   plastid test, read-supported joins, IR, circle
+#   <run>/samples/<sample>/04_polish     rotation, orientation, IR-pooled polishing
+#   <run>/samples/<sample>/05_final      mapping, duplicates, gene map, tables, plot, QC verdict
+#   <run>/final/                         one plastome FASTA per sample plus tables
+#   <run>/summary/                       GapSealer_summary.tsv, all plastomes, coverage PDF
+
+import csv
+import glob
+import json
+import os
+import re
+
+if not config:
+    configfile: os.path.join(workflow.basedir, "..", "config", "config.yaml")
+
+ROOT = os.path.abspath(config.get("root") or os.getcwd())
+VERSION = open(os.path.join(workflow.basedir, "..", "VERSION")).read().strip() if os.path.exists(
+    os.path.join(workflow.basedir, "..", "VERSION")) else "?"
+print(f"GapSealer v{VERSION}")
+SCRIPTS = os.path.join(workflow.basedir, "scripts")
+RES = os.path.join(workflow.basedir, "resources")
+
+
+def absp(p, base=None):
+    if not p:
+        return p
+    p = os.path.expanduser(str(p))
+    return p if os.path.isabs(p) else os.path.normpath(os.path.join(base or ROOT, p))
+
+
+MODE = config.get("input_mode", "sheet")
+if MODE not in ("sheet", "kasvio"):
+    raise WorkflowError(f"input_mode must be 'sheet' or 'kasvio', not {MODE!r}")
+OUT_BASE = absp(config.get("output_dir", "GapSealer_Results"))
+BIN = config.get("tool_bin") or ""
+T = {k: (os.path.join(BIN, v) if BIN and not os.path.isabs(v) and os.path.exists(os.path.join(BIN, v)) else v)
+     for k, v in config["tools"].items()}
+PY = T["python"]
+TRIM = (config.get("trim") or {}) if MODE == "sheet" else {}
+TRIM_ON = bool(TRIM.get("run", True)) if MODE == "sheet" else False
+
+
+# ------------------------------------------------------------------ inputs: sample sheet
+def split_list(v):
+    return [x.strip() for x in re.split(r"[;,]", v or "") if x.strip()]
+
+
+SHEET = {}
+if MODE == "sheet":
+    sheet_path = absp(config.get("samples_tsv", "samples.tsv"))
+    if not os.path.exists(sheet_path):
+        raise WorkflowError(f"sample sheet not found: {sheet_path}")
+    base = os.path.dirname(sheet_path)
+    with open(sheet_path) as fh:
+        rows = [l for l in fh if l.strip() and not l.lstrip().startswith("#")]
+    for row in csv.DictReader(rows, delimiter="\t"):
+        s = (row.get("sample") or "").strip()
+        if not s:
+            continue
+        if not re.match(r"^[A-Za-z0-9_.-]+$", s):
+            raise WorkflowError(f"sample name {s!r}: use letters, digits, '_', '.' and '-' only")
+        SHEET[s] = {
+            "r1": absp(row.get("r1", "").strip(), base), "r2": absp(row.get("r2", "").strip(), base),
+            "se": absp((row.get("se") or "").strip(), base),
+            "seeds": [absp(x, base) for x in split_list(row.get("seeds"))],
+            "reference": [absp(x, base) for x in split_list(row.get("reference"))],
+            "prior": absp((row.get("prior") or "").strip(), base),
+        }
+    RUN = config.get("run_name") or ""            # empty: results go straight into output_dir
+    PRIOR_LABEL = config.get("prior_label") or "prior"
+    KAS = ""
+else:
+    KAS = absp(config["kasvio_results"]).rstrip("/")
+    RUN = config.get("run_name") or f"from_{os.path.basename(KAS)}"
+    PRIOR_LABEL = "KASVIO"
+INP = config.get("inputs") or {}
+OUT = os.path.join(OUT_BASE, RUN)
+
+
+def ipath(key, s):
+    """Paths of one kind of input for sample s, in either input mode."""
+    if MODE == "sheet":
+        v = {"getorganelle": SHEET[s]["seeds"], "hybpiper": [], "reference": SHEET[s]["reference"],
+             "kasvio_final": [SHEET[s]["prior"]] if SHEET[s]["prior"] else [],
+             "r1": [SHEET[s]["r1"]], "r2": [SHEET[s]["r2"]], "se": [SHEET[s]["se"]] if SHEET[s]["se"] else []}
+        return [x for x in v.get(key, []) if x]
+    v = INP.get(key)
+    if v is None:
+        return []
+    vals = v if isinstance(v, list) else [v]
+    return [absp(x.format(kasvio=KAS, sample=s)) for x in vals]
+
+
+def first(key, s):
+    p = ipath(key, s)
+    return p[0] if p else ""
+
+
+# ------------------------------------------------------------------ samples
+def all_samples():
+    if MODE == "sheet":
+        return list(SHEET)
+    pat = INP["r1"].format(kasvio=KAS, sample="*")
+    rx = re.compile("^" + re.escape(absp(INP["r1"].format(kasvio=KAS, sample="GAPSEALSAMPLE"))).replace(
+        "GAPSEALSAMPLE", "([^/]+)") + "$")
+    return [m.group(1) for p in sorted(glob.glob(absp(pat))) for m in [rx.match(p)] if m]
+
+
+def n_count(path):
+    if not path or not os.path.exists(path):
+        return None
+    s = "".join(l.strip() for l in open(path) if not l.startswith(">"))
+    return s.upper().count("N") if s else None
+
+
+def choose_samples():
+    spec = config.get("samples", "all" if MODE == "sheet" else "auto")
+    why = {}
+    sl = config.get("sample_list") or {}
+    if sl.get("use"):
+        f = absp(sl.get("file") or "gapsealer_list.txt")
+        if not os.path.exists(f):
+            raise WorkflowError(f"sample_list is on but {f} does not exist")
+        for l in open(f):
+            if l.strip() and not l.lstrip().startswith("#"):
+                why[l.split("\t")[0].split()[0]] = f"in {os.path.basename(f)}"
+        return why
+    if isinstance(spec, list):
+        for s in spec:
+            why[str(s)] = "listed in config"
+    elif spec in ("auto", "all"):
+        for s in all_samples():
+            n = n_count(first("kasvio_final", s))
+            if spec == "all":
+                why[s] = "all samples"
+            elif n is None:
+                why[s] = f"no {PRIOR_LABEL} plastome"
+            elif n > 0:
+                why[s] = f"{PRIOR_LABEL} plastome has {n} N"
+    else:
+        for l in open(absp(spec)):
+            if l.strip() and not l.startswith("#"):
+                why[l.split()[0]] = f"listed in {spec}"
+    return why
+
+
+WHY = choose_samples()
+SAMPLES = sorted(WHY)
+unknown = [s for s in SAMPLES if MODE == "sheet" and s not in SHEET]
+if unknown:
+    raise WorkflowError(f"not in the sample sheet: {', '.join(unknown)}")
+missing = [s for s in SAMPLES if not (first("r1", s) and os.path.exists(first("r1", s))
+                                      and first("r2", s) and os.path.exists(first("r2", s)))]
+if missing:
+    raise WorkflowError(f"read files not found for {', '.join(missing)}")
+if not SAMPLES:
+    print("GapSealer: nothing to do (no sample selected).")
+os.makedirs(OUT, exist_ok=True)
+with open(os.path.join(OUT, "samples_selected.tsv"), "w") as fh:
+    fh.write(f"# GapSealer v{VERSION}\nsample\treason\n" + "".join(f"{s}\t{WHY[s]}\n" for s in SAMPLES))
+
+
+wildcard_constraints:
+    sample="|".join(re.escape(s) for s in SAMPLES) or "NONE"
+
+D = lambda step: os.path.join(OUT, "samples", "{sample}", step)
+TH, MEM = config["threads"], config["memory_mb"]
+A, SC, PO = config["assembly"], config["scaffold"], config["polish"]
+for k_, v_ in (("foreign_depth", 0.4), ("repeat_depth", 1.5), ("close_identity", 0.97)):
+    SC.setdefault(k_, v_)
+
+
+def reads(w):
+    if TRIM_ON:
+        d = D("00_reads").format(sample=w.sample)
+        return {"r1": f"{d}/R1.fq.gz", "r2": f"{d}/R2.fq.gz", "se": f"{d}/SE.fq.gz"}
+    d = {"r1": first("r1", w.sample), "r2": first("r2", w.sample)}
+    se = first("se", w.sample)
+    if se and os.path.exists(se):
+        d["se"] = se
+    return d
+
+
+def se_or_empty(w):
+    r = reads(w)
+    return r.get("se", "none")
+
+
+localrules: all, summary
+
+
+rule all:
+    input:
+        os.path.join(OUT, "summary", "GapSealer_summary.tsv")
+
+
+# ------------------------------------------------------------------ read cleaning (sheet mode)
+rule trim:
+    input:
+        r1=lambda w: first("r1", w.sample),
+        r2=lambda w: first("r2", w.sample),
+    output:
+        r1=D("00_reads") + "/R1.fq.gz",
+        r2=D("00_reads") + "/R2.fq.gz",
+        se=D("00_reads") + "/SE.fq.gz",
+        json=D("00_reads") + "/fastp.json",
+    params:
+        d=D("00_reads"),
+        minlen=TRIM.get("min_length", 30),
+        merge="--merge --merged_out {}/merged.fq.gz".format(D("00_reads")) if TRIM.get("merge", True) else "",
+        extra=TRIM.get("extra", ""),
+        se_in=lambda w: first("se", w.sample),
+    threads: TH.get("trim", 4)
+    log: os.path.join(OUT, "logs", "trim", "{sample}.log")
+    resources: mem_mb=MEM.get("trim", 4000), runtime=120
+    shell:
+        """
+        set -euo pipefail
+        exec > {log} 2>&1
+        D={params.d}; mkdir -p $D
+        {T[fastp]} -i {input.r1} -I {input.r2} -o {output.r1} -O {output.r2} \
+            --unpaired1 $D/u1.fq.gz --unpaired2 $D/u2.fq.gz {params.merge} \
+            --detect_adapter_for_pe --trim_poly_g --length_required {params.minlen} \
+            --cut_right --cut_right_mean_quality 20 --thread {threads} \
+            --json {output.json} --html $D/fastp.html {params.extra}
+        : > $D/se_in.fq.gz
+        if [ -n "{params.se_in}" ] && [ -s "{params.se_in}" ]; then
+            {T[fastp]} -i {params.se_in} -o $D/se_in.fq.gz --trim_poly_g --length_required {params.minlen} \
+                --cut_right --cut_right_mean_quality 20 --thread {threads} --json $D/fastp_se.json --html /dev/null
+        fi
+        cat $D/merged.fq.gz $D/u1.fq.gz $D/u2.fq.gz $D/se_in.fq.gz 2>/dev/null > {output.se} || true
+        rm -f $D/merged.fq.gz $D/u1.fq.gz $D/u2.fq.gz $D/se_in.fq.gz
+        """
+
+
+# ------------------------------------------------------------------ reference choice (optional)
+RC = config.get("reference_choice") or {}
+RC.setdefault("closed_priors", RC.get("closed_kasvio", False))
+RC_ON = bool(RC.get("closed_priors") or RC.get("plastomes") or RC.get("tree"))
+
+
+def closed_prior_files():
+    if not RC.get("closed_priors"):
+        return []
+    return [kf for s in all_samples() for kf in [first("kasvio_final", s)] if n_count(kf) == 0]
+
+
+def extra_reference_paths():
+    p = RC.get("plastomes") or []
+    return [absp(x) for x in (p if isinstance(p, list) else [p]) if x]
+
+
+if RC.get("tree") and not os.path.exists(absp(RC["tree"])):
+    raise WorkflowError(f"reference_choice.tree not found: {absp(RC['tree'])}")
+
+
+rule candidates:
+    output:
+        fa=os.path.join(OUT, "references", "candidates.fa"),
+        tsv=os.path.join(OUT, "references", "candidates.tsv"),
+    params:
+        closed=lambda w: " ".join(closed_prior_files()),
+        extra=" ".join(extra_reference_paths()),
+    log: os.path.join(OUT, "logs", "candidates.log")
+    shell:
+        """
+        {PY} -I {SCRIPTS}/gs_candidates.py --closed {params.closed} --extra {params.extra} \
+            --out-fa {output.fa} --out-tsv {output.tsv} > {log} 2>&1
+        """
+
+
+rule choose_reference:
+    input:
+        unpack(reads),
+        cands=os.path.join(OUT, "references", "candidates.fa"),
+    output:
+        ranked=D("00_reference") + "/ranked_candidates.fa",
+        choice=D("00_reference") + "/reference_choice.json",
+        table=D("00_reference") + "/reference_ranking.tsv",
+    params:
+        d=D("00_reference"),
+        nearest=lambda w: " ".join(ipath("reference", w.sample)),
+        tree=f"--tree {absp(RC['tree'])}" if RC.get("tree") else "",
+        tmap=f"--map {absp(RC['map'])}" if RC.get("map") else "",
+        aliases=json.dumps(RC.get("aliases") or {}).replace("'", ""),
+        mash=f"--mash {T['mash']}" if RC.get("mash", True) and T.get("mash") else "",
+        metric=RC.get("metric", "clade"),
+        cut=RC.get("name_match", 0.8),
+        reads=lambda w, input: " ".join(input[k] for k in ("r1", "r2", "se") if k in input.keys()),
+    threads: 2
+    log: os.path.join(OUT, "logs", "choose_reference", "{sample}.log")
+    resources: mem_mb=4000, runtime=30
+    shell:
+        """
+        {PY} -I {SCRIPTS}/gs_choose_ref.py --sample {wildcards.sample} --outdir {params.d} \
+            --nearest {params.nearest} --candidates {input.cands} {params.tree} {params.tmap} \
+            --aliases '{params.aliases}' --metric {params.metric} --name-match {params.cut} \
+            {params.mash} --reads {params.reads} --threads {threads} > {log} 2>&1
+        """
+
+
+def prep_inputs(w):
+    d = reads(w)
+    if RC_ON:
+        d["ranked"] = D("00_reference").format(sample=w.sample) + "/ranked_candidates.fa"
+        d["choice"] = D("00_reference").format(sample=w.sample) + "/reference_choice.json"
+    return d
+
+
+rule prep:
+    input:
+        unpack(prep_inputs)
+    output:
+        json=D("01_prep") + "/prep.json",
+        seeds=D("01_prep") + "/seeds.fa",
+        bait=D("01_prep") + "/bait.fa",
+        single=D("01_prep") + "/ref_single.fa",
+    params:
+        d=D("01_prep"),
+        ref=lambda w: " ".join(ipath("reference", w.sample)),
+        go=lambda w: " ".join(ipath("getorganelle", w.sample)),
+        hyb=lambda w: " ".join(ipath("hybpiper", w.sample)),
+        extra=" ".join(absp(x) for x in config.get("extra_bait") or []),
+        fallback=absp(config.get("fallback_reference") or os.path.join(RES, "Nicotiana_tabacum_Z00044.fasta"),
+                      base=os.path.dirname(RES) if not config.get("fallback_reference") else None),
+        ranked=lambda w, input: (f"--ranked {input.ranked} --choice {input.choice} "
+                                 f"--ranked-extra {int(RC.get('extra_bait', 2))}") if "ranked" in input.keys() else "",
+    log: os.path.join(OUT, "logs", "prep", "{sample}.log")
+    resources: mem_mb=2000, runtime=30
+    shell:
+        """
+        {PY} -I {SCRIPTS}/gs_prep.py --sample {wildcards.sample} --outdir {params.d} \
+            --reference {params.ref} --fallback-reference "{params.fallback}" \
+            --getorganelle {params.go} --hybpiper {params.hyb} --extra-bait {params.extra} \
+            --blastn {T[blastn]} --tblastn {T[tblastn]} --proteins {RES}/ref_proteins.fa {params.ranked} > {log} 2>&1
+        """
+
+
+rule assemble:
+    input:
+        unpack(reads),
+        bait=D("01_prep") + "/bait.fa",
+        seeds=D("01_prep") + "/seeds.fa",
+    output:
+        D("02_assembly") + "/extended.fa"
+    params:
+        d=D("02_assembly"),
+        se=se_or_empty,
+    threads: TH["assemble"]
+    log: os.path.join(OUT, "logs", "assemble", "{sample}.log")
+    resources: mem_mb=MEM["assemble"], runtime=720
+    shell:
+        """
+        export MINIMAP2={T[minimap2]} SPADES={T[spades]} SAMTOOLS={T[samtools]} SEQKIT={T[seqkit]} PY={PY} SCRIPTS={SCRIPTS}
+        D=$(realpath -m {params.d}); BAIT=$(realpath {input.bait}); SEEDS=$(realpath {input.seeds})
+        SE={params.se}; [ "$SE" != none ] && SE=$(realpath $SE)
+        bash {SCRIPTS}/gs_assemble.sh $D $(realpath {input.r1}) $(realpath {input.r2}) $SE $BAIT $SEEDS \
+            {threads} {A[spades_mem_gb]} {A[spades_kmers]} {A[extension_rounds]} {A[extension_min_reads]} \
+            {A[min_segment]} {A[min_depth_fraction]} > {log} 2>&1
+        """
+
+
+rule scaffold:
+    input:
+        unpack(reads),
+        contigs=D("02_assembly") + "/extended.fa",
+        prep=D("01_prep") + "/prep.json",
+        single=D("01_prep") + "/ref_single.fa",
+    output:
+        fasta=D("03_scaffold") + "/scaffold.fasta",
+        joins=D("03_scaffold") + "/joins.tsv",
+        json=D("03_scaffold") + "/scaffold.json",
+    params:
+        d=D("03_scaffold"),
+        reads=lambda w, input: " ".join(input[k] for k in ("r1", "r2", "se") if k in input.keys()),
+        refs=lambda w: " ".join([D("01_prep").format(sample=w.sample) + "/ref_std.fa",
+                                 D("00_reference").format(sample=w.sample) + "/ranked_candidates.fa"]),
+    threads: TH["scaffold"]
+    log: os.path.join(OUT, "logs", "scaffold", "{sample}.log")
+    resources: mem_mb=MEM["scaffold"], runtime=480
+    shell:
+        """
+        REFS=""; for f in {params.refs}; do if [ -s $f ]; then REFS="$REFS $f"; fi; done
+        {PY} -I {SCRIPTS}/gs_scaffold.py --sample {wildcards.sample} --contigs {input.contigs} --prep {input.prep} \
+            --ref-single {input.single} --reads {params.reads} --outdir {params.d} --threads {threads} \
+            --min-len {SC[min_contig]} --min-overlap {SC[min_overlap]} --walk-max {SC[walk_max]} \
+            --walk-k {SC[walk_k]} --walk-min-reads {SC[walk_min_reads]} --gap-n {SC[gap_n]} \
+            --ir-window {SC[ir_window]} --refs $REFS {input.single} \
+            --foreign-depth {SC[foreign_depth]} --repeat-depth {SC[repeat_depth]} --close-identity {SC[close_identity]} \
+            --minimap2 {T[minimap2]} --samtools {T[samtools]} > {log} 2>&1
+        """
+
+
+rule polish:
+    input:
+        unpack(reads),
+        fasta=D("03_scaffold") + "/scaffold.fasta",
+    output:
+        fasta=D("04_polish") + "/polished.fasta",
+        regions=D("04_polish") + "/regions.json",
+    params:
+        d=D("04_polish"),
+        se=se_or_empty,
+    threads: TH["map"]
+    log: os.path.join(OUT, "logs", "polish", "{sample}.log")
+    resources: mem_mb=MEM["map"], runtime=240
+    shell:
+        """
+        set -euo pipefail
+        exec > {log} 2>&1
+        D={params.d}; mkdir -p $D
+        if [ ! -s {input.fasta} ]; then
+            echo "no scaffold for this sample"; : > {output.fasta}; echo '{{"note": "no scaffold"}}' > {output.regions}; exit 0
+        fi
+        {PY} -I {SCRIPTS}/gs_standardise.py {input.fasta} $D/p0.fa $D/p0.json {T[blastn]} {T[tblastn]} {RES}/ref_proteins.fa
+        export MAX_NM={PO[max_nm]} MAX_CLIP={PO[max_clip]} MIN_DEPTH={PO[min_depth]} MIN_FRAC={PO[min_fraction]}
+        last=0
+        for i in $(seq 1 {PO[rounds]}); do p=$((i-1))
+            {T[bwa]} index $D/p$p.fa 2>/dev/null
+            {T[bwa]} mem -t {threads} $D/p$p.fa {input.r1} {input.r2} 2>/dev/null | {T[samtools]} view -b -o $D/pe.bam -
+            BAMS=$D/pe.bam
+            if [ "{params.se}" != none ] && [ -s "{params.se}" ]; then
+                {T[bwa]} mem -t {threads} $D/p$p.fa {params.se} 2>/dev/null | {T[samtools]} view -b -o $D/se.bam -
+                BAMS="$BAMS $D/se.bam"
+            fi
+            {PY} -I {SCRIPTS}/gs_polish.py $D/p$p.fa $D/p$i.fa $D/p0.json $BAMS > $D/polish_round$i.log
+            cp $D/p0.json $D/p$i.json
+            echo "round $i: $(tail -1 $D/polish_round$i.log)"
+            last=$i
+            grep -q "^changes 0$" $D/polish_round$i.log && break
+        done
+        {PY} -I {SCRIPTS}/gs_standardise.py $D/p$last.fa {output.fasta} {output.regions} {T[blastn]} {T[tblastn]} {RES}/ref_proteins.fa
+        rm -f $D/pe.bam $D/se.bam $D/p*.fa.*
+        """
+
+
+rule finalise:
+    input:
+        unpack(reads),
+        fasta=D("04_polish") + "/polished.fasta",
+        regions=D("04_polish") + "/regions.json",
+        joins=D("03_scaffold") + "/joins.tsv",
+        scaf=D("03_scaffold") + "/scaffold.json",
+        prep=D("01_prep") + "/prep.json",
+    output:
+        stats=D("05_final") + "/{sample}_stats.json",
+        page=D("05_final") + "/{sample}_coverage_page.json",
+    params:
+        d=D("05_final"),
+        se=se_or_empty,
+        prior=lambda w: first("kasvio_final", w.sample),
+        fin=os.path.join(OUT, "final"),
+    threads: TH["map"]
+    log: os.path.join(OUT, "logs", "finalise", "{sample}.log")
+    resources: mem_mb=MEM["map"], runtime=240
+    shell:
+        """
+        set -euo pipefail
+        exec > {log} 2>&1
+        D={params.d}; S={wildcards.sample}; mkdir -p $D {params.fin}
+        if [ ! -s {input.fasta} ]; then
+            echo '{{"sample": "{wildcards.sample}", "status": "no_assembly"}}' > {output.stats}
+            echo '[]' > {output.page}; exit 0
+        fi
+        F=$D/${{S}}_GapSealer.fasta; cp {input.fasta} $F
+        {T[bwa]} index $F 2>/dev/null
+        {T[bwa]} mem -t {threads} $F {input.r1} {input.r2} 2>/dev/null \
+            | {T[samtools]} collate -@ {threads} -O -u - $D/tmpcol | {T[samtools]} fixmate -m -u - - \
+            | {T[samtools]} sort -@ {threads} -o $D/pe.sort.bam - 2>/dev/null
+        {T[samtools]} markdup -s $D/pe.sort.bam $D/pe.md.bam 2> $D/markdup_pe.txt
+        MD="$D/pe.md.bam"; STATS=$D/markdup_pe.txt
+        if [ "{params.se}" != none ] && [ -s "{params.se}" ]; then
+            {T[bwa]} mem -t {threads} $F {params.se} 2>/dev/null | {T[samtools]} sort -@ {threads} -o $D/se.sort.bam - 2>/dev/null
+            {T[samtools]} markdup -s $D/se.sort.bam $D/se.md.bam 2> $D/markdup_se.txt
+            MD="$MD $D/se.md.bam"; STATS=$STATS,$D/markdup_se.txt
+        fi
+        {T[samtools]} merge -f -o $D/${{S}}_reads.bam $MD && {T[samtools]} index $D/${{S}}_reads.bam
+        {T[samtools]} depth -a $D/${{S}}_reads.bam > $D/${{S}}_dedup.depth
+        rm -f $D/pe.sort.bam $D/se.sort.bam $D/pe.md.bam $D/se.md.bam $F.amb $F.ann $F.bwt $F.pac $F.sa
+        {PY} -I {SCRIPTS}/gs_finalise.py --sample $S --fasta $F --regions {input.regions} \
+            --depth $D/${{S}}_dedup.depth --dup-stats $STATS --joins {input.joins} --scaffold {input.scaf} \
+            --prep {input.prep} --proteins {RES}/ref_proteins.fa --rnas {RES}/ref_rnas.fa --outprefix $D/$S \
+            --prior-final "{params.prior}" --prior-label {PRIOR_LABEL} \
+            --polish-log {params.d}/../04_polish/polish_round*.log \
+            --blastn {T[blastn]} --tblastn {T[tblastn]} --minimap2 {T[minimap2]} \
+            --ref-std {params.d}/../01_prep/ref_std.fa
+        for f in ${{S}}_GapSealer.fasta ${{S}}_gene_table.tsv ${{S}}_genes.gff3 ${{S}}_gaps.tsv \
+                 ${{S}}_low_confidence_regions.tsv ${{S}}_coverage.pdf; do cp $D/$f {params.fin}/; done
+        cp {input.joins} {params.fin}/${{S}}_joins.tsv
+        """
+
+
+rule summary:
+    input:
+        stats=expand(D("05_final") + "/{sample}_stats.json", sample=SAMPLES),
+        pages=expand(D("05_final") + "/{sample}_coverage_page.json", sample=SAMPLES),
+    output:
+        tsv=os.path.join(OUT, "summary", "GapSealer_summary.tsv"),
+    params:
+        d=os.path.join(OUT, "summary"),
+        fin=os.path.join(OUT, "final"),
+    log: os.path.join(OUT, "logs", "summary.log")
+    shell:
+        """
+        {PY} -I {SCRIPTS}/gs_summary.py --outdir {params.d} --final {params.fin} \
+            --selected {OUT}/samples_selected.tsv --stats {input.stats} --pages {input.pages} > {log} 2>&1
+        """

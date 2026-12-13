@@ -1,0 +1,2 @@
+sample	r1	r2	se	seeds	reference	prior
+Rearranged_skim	reads/Rearranged_skim_R1.fq.gz	reads/Rearranged_skim_R2.fq.gz			refs/Nicotiana_tabacum_Z00044.fasta	

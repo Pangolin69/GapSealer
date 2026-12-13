@@ -1,0 +1,5 @@
+junction	left	right	type	detail	position_approx
+1	LSC_end	IRb_start	near_overlap	238 bp overlap at >=95% identity, not exact (from LSC_end)	86930
+2	IRb_end	SSC_start	overlap	240 bp exact overlap	114691
+3	SSC_end	IRa_start	near_overlap	217 bp overlap at >=95% identity, not exact (from SSC_end)	130762
+4	IRa_end	LSC_start	overlap	212 bp exact overlap	158332

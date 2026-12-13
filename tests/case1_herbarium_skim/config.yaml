@@ -1,0 +1,108 @@
+# GapSealer test configuration (sized for a laptop: 2 threads and at most 6 GB per step).
+#
+# Relative paths are read from the folder you run GapSealer in (or from 'root', if set).
+# Paths inside the sample sheet are read from the folder that holds the sheet.
+
+# ------------------------------------------------------------------ inputs
+# sheet   a tab-separated sample sheet (below); reads are cleaned with fastp unless trim.run is false
+# kasvio  build on a finished KASVIO run (see platforms/csc_roihu/config_kasvio.yaml)
+input_mode: sheet
+
+# Columns: sample, r1, r2 (required); se, seeds, reference, prior (optional, may be empty).
+#   se         unpaired or merged reads (FASTQ, gzipped)
+#   seeds      contigs from an earlier assembly (GetOrganelle, SPAdes, NOVOPlasty ...); several files
+#              are separated by ';'. They join the recruitment bait and fill what SPAdes misses.
+#   reference  the nearest complete plastome you know of (FASTA). Empty = fallback_reference.
+#   prior      an earlier plastome of the same sample. GapSealer compares itself with it and
+#              recommends one of the two; with 'samples: auto' only samples whose prior has N run.
+samples_tsv: samples.tsv
+samples: all                 # all | auto | [sampleA, sampleB] | a file with one name per line
+prior_label: prior           # how the earlier plastome is named in tables and in FASTA headers
+
+# Read cleaning with fastp (sheet mode). Turn off if your reads are already trimmed.
+trim:
+  run: true
+  merge: true                # merge overlapping pairs; short herbarium inserts mostly overlap
+  min_length: 30             # degraded DNA: keep short reads
+  extra: ""                  # any further fastp options, e.g. "--dedup"
+
+# Used when a sample has no reference. Any complete plastome of a related species.
+# Empty = Nicotiana tabacum (GenBank Z00044), shipped in workflow/resources.
+fallback_reference: ""
+
+# ------------------------------------------------------------------ choosing the reference (optional)
+# Off unless closed_priors, plastomes or tree is set: the reference column (else the fallback) is used.
+reference_choice:
+  closed_priors: false       # closed (N-free) prior plastomes of this run become candidates
+  plastomes: ""              # a folder or list of further plastomes (GenBank or FASTA, gzipped or not);
+                             #   workflow/scripts/fetch_ncbi_plastomes.sh downloads a family from NCBI
+  tree: ""                   # Newick or NEXUS tree whose tips name samples and candidates
+  metric: clade              # clade (smallest shared clade, then branch length) | patristic
+  name_match: 0.8            # name similarity needed to match a tip (0 to 1)
+  aliases: {}                # genus names to treat as the same, e.g. {Espareada: Espadaea}
+  map: ""                    # optional TSV: sample or plastome name <tab> tree tip label
+  mash: true                 # rank by Mash identity to the reads when the tree does not decide
+  extra_bait: 2              # the next-ranked candidates join the recruitment bait
+
+# Further plastomes added to the recruitment bait of every sample (optional).
+extra_bait: []
+
+# ------------------------------------------------------------------ output
+output_dir: GapSealer_Results
+run_name: ""                 # optional subfolder of output_dir for this run
+
+# ------------------------------------------------------------------ tools
+# Plain names when the tools are on PATH (conda environment, modules); or set tool_bin to one bin
+# folder that holds them all.
+tool_bin: ""
+tools:
+  python: python3            # needs pysam and numpy
+  fastp: fastp
+  minimap2: minimap2
+  spades: spades.py
+  samtools: samtools
+  seqkit: seqkit
+  bwa: bwa
+  blastn: blastn
+  tblastn: tblastn
+  mash: mash
+
+# ------------------------------------------------------------------ assembly
+assembly:
+  spades_kmers: "21,33,55,77,99,127"   # k-mers not shorter than the longest read are dropped
+  spades_mem_gb: 4
+  min_segment: 500                     # shortest assembly-graph segment kept
+  min_depth_fraction: 0.25             # f in Eq. 1: segments below f x median plastid depth are dropped
+  extension_rounds: 4                  # rounds of soft-clip consensus extension
+  extension_min_reads: 2               # m in Eq. 2
+
+scaffold:
+  min_contig: 500
+  min_overlap: 20                      # k_min in Eq. 6
+  walk_max: 1500                       # longest read walk (bp)
+  walk_k: 31                           # k-mer that selects reads during a walk
+  walk_min_reads: 2                    # m_w in Eq. 7
+  gap_n: 100                           # Ns written where no read crosses a junction
+  ir_window: 3000
+  foreign_depth: 0.4                   # Eq. 3
+  repeat_depth: 1.5                    # Eq. 4
+  close_identity: 0.97                 # Eq. 15
+
+polish:
+  rounds: 3
+  max_nm: 2                            # Eq. 17
+  max_clip: 20
+  min_depth: 3                         # Eq. 18
+  min_fraction: 0.667
+
+# ------------------------------------------------------------------ resources per sample
+threads:
+  trim: 2
+  assemble: 2
+  scaffold: 2
+  map: 2
+memory_mb:
+  trim: 2000
+  assemble: 6000
+  scaffold: 4000
+  map: 2000

@@ -1,0 +1,8 @@
+junction	left	right	type	detail	position_approx
+1	chain4	chain6	gap	no read joins chain4 to chain6 (no_reads; no_reads); pieces ordered by the reference	21033
+2	chain6	chain1	gap	no read joins chain6 to chain1 (no_reads; no_reads); pieces ordered by the reference	60778
+3	LSC_end	IRb_start	overlap	79 bp exact overlap	86317
+4	IRb_end	SSC_start	overlap	33 bp exact overlap	111627
+5	chain2	chain3	gap	no read joins chain2 to chain3 (conflict; no_reads); pieces ordered by the reference	120029
+6	SSC_end	IRa_start	overlap	51 bp exact overlap	129342
+7	IRa_end	LSC_start	near_overlap	65 bp overlap at >=95% identity, not exact (from LSC_start)	154485

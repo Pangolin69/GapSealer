@@ -1,0 +1,34 @@
+{
+ "sample": "Rearranged_skim",
+ "truth_length": 158331,
+ "assembly_length": 158331,
+ "truth_regions_bp": {
+  "LSC": 86657,
+  "IRb": 27815,
+  "SSC": 16044,
+  "IRa": 27815
+ },
+ "assembly_regions_bp": {
+  "LSC": 86657,
+  "IR": 27815,
+  "SSC": 16044
+ },
+ "pieces": 1,
+ "gaps": 0,
+ "N_bases": 0,
+ "piece_bases": 158331,
+ "aligned_bases": 158331,
+ "unaligned_piece_bases": 0,
+ "truth_bases_covered": 158331,
+ "truth_bases_not_covered": 0,
+ "substitutions": 0,
+ "insertions": 0,
+ "deletions": 0,
+ "indel_bases": 0,
+ "identity_pct": 100.0,
+ "errors_per_100kb": 0.0,
+ "structure_matches_truth": true,
+ "no_read_stretches_in_truth": 0,
+ "verdict": "pass",
+ "status": "closed_circle"
+}

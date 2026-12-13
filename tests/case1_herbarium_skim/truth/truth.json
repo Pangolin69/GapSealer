@@ -1,0 +1,50 @@
+{
+ "case": "case1",
+ "sample": "Herbarium_skim",
+ "length": 155974,
+ "regions": {
+  "LSC": [
+   1,
+   86697
+  ],
+  "IRb": [
+   86698,
+   112054
+  ],
+  "SSC": [
+   112055,
+   130617
+  ],
+  "IRa": [
+   130618,
+   155974
+  ]
+ },
+ "IR_length": 25357,
+ "reference": "Nicotiana tabacum Z00044 (2% divergent, same structure)",
+ "read_pairs": 90938,
+ "read_pairs_by_source": {
+  "pt": 44332,
+  "nuc": 37978,
+  "mt": 8628
+ },
+ "no_read_stretches": [
+  [
+   21001,
+   21350
+  ],
+  [
+   61001,
+   61300
+  ],
+  [
+   121055,
+   121454
+  ]
+ ],
+ "nuclear_insertion_divergence": 0.08,
+ "mitochondrial_insertion_divergence": 0.05,
+ "fragment_median_bp": 65,
+ "plastid_depth": 15,
+ "duplicate_rate": 0.25
+}

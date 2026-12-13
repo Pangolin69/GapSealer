@@ -1,0 +1,10 @@
+{
+ "description": "Rearranged plastome: 22 kb LSC inversion and 2.5 kb IR expansion relative to the reference",
+ "verdict": "pass",
+ "structure_matches_truth": true,
+ "gaps": 0,
+ "identity_pct_min": 99.9,
+ "unaligned_piece_bases_max": 0,
+ "IR_exact": 27815,
+ "use": "GapSealer"
+}

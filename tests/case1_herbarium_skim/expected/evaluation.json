@@ -1,0 +1,34 @@
+{
+ "sample": "Herbarium_skim",
+ "truth_length": 155974,
+ "assembly_length": 154614,
+ "truth_regions_bp": {
+  "LSC": 86697,
+  "IRb": 25357,
+  "SSC": 18563,
+  "IRa": 25357
+ },
+ "assembly_regions_bp": {
+  "LSC": 86236,
+  "IR": 25357,
+  "SSC": 17664
+ },
+ "pieces": 4,
+ "gaps": 3,
+ "N_bases": 300,
+ "piece_bases": 154314,
+ "aligned_bases": 154314,
+ "unaligned_piece_bases": 0,
+ "truth_bases_covered": 154314,
+ "truth_bases_not_covered": 1660,
+ "substitutions": 0,
+ "insertions": 0,
+ "deletions": 0,
+ "indel_bases": 0,
+ "identity_pct": 100.0,
+ "errors_per_100kb": 0.0,
+ "structure_matches_truth": true,
+ "no_read_stretches_in_truth": 3,
+ "verdict": "pass",
+ "status": "draft_with_gaps"
+}

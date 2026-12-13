@@ -1,0 +1,10 @@
+{
+ "description": "Degraded herbarium skim: short fragments, damage, duplicates, nuclear and mitochondrial reads, three stretches with no reads",
+ "verdict": "pass",
+ "structure_matches_truth": true,
+ "gaps": 3,
+ "identity_pct_min": 99.9,
+ "unaligned_piece_bases_max": 0,
+ "IR_exact": 25357,
+ "use": "GapSealer"
+}
